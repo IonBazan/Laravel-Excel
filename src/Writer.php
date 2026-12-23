@@ -14,6 +14,7 @@ use Maatwebsite\Excel\Concerns\WithTitle;
 use Maatwebsite\Excel\Events\BeforeExport;
 use Maatwebsite\Excel\Events\BeforeWriting;
 use Maatwebsite\Excel\Factories\WriterFactory;
+use Maatwebsite\Excel\Files\PartFiles;
 use Maatwebsite\Excel\Files\RemoteTemporaryFile;
 use Maatwebsite\Excel\Files\TemporaryFile;
 use Maatwebsite\Excel\Files\TemporaryFileFactory;
@@ -30,6 +31,8 @@ use Throwable;
 class Writer
 {
     use DelegatedMacroable, HasEventBus;
+
+    private const string WORKBOOK_PART = 'workbook';
 
     protected ?Spreadsheet $spreadsheet = null;
 
@@ -142,6 +145,57 @@ class Writer
         $this->spreadsheet = $reader->load($tempFile->sync()->getLocalPath());
 
         return $this;
+    }
+
+    /**
+     * Save the opened workbook for a later job. Always as xlsx, because most
+     * other types lose sheets, types or styles.
+     *
+     * @throws Exception
+     */
+    public function saveToParts(Export $export, PartFiles $parts): void
+    {
+        $temporaryFile = $this->temporaryFileFactory->makeLocal(null, 'xlsx');
+
+        try {
+            $this->spreadsheet->setActiveSheetIndex(0);
+
+            WriterFactory::make(Excel::XLSX, $this->spreadsheet, $export)->save($temporaryFile->getLocalPath());
+
+            $parts->put(self::WORKBOOK_PART, $temporaryFile->contents());
+
+            $this->clearListeners();
+            $this->spreadsheet->disconnectWorksheets();
+            $this->spreadsheet = null;
+        } finally {
+            $temporaryFile->delete();
+        }
+    }
+
+    /**
+     * Continue with the workbook that saveToParts() saved.
+     *
+     * @throws \PhpOffice\PhpSpreadsheet\Reader\Exception
+     */
+    public function openFromParts(Export $export, PartFiles $parts): void
+    {
+        $this->exportable = $export;
+
+        if ($export instanceof WithEvents) {
+            $this->registerListeners($export->registerEvents());
+        }
+
+        $temporaryFile = $this->temporaryFileFactory->makeLocal(null, 'xlsx');
+
+        try {
+            $temporaryFile->put($parts->get(self::WORKBOOK_PART));
+
+            $this->spreadsheet = IOFactory::createReader(Excel::XLSX)
+                ->setIncludeCharts(true)
+                ->load($temporaryFile->getLocalPath());
+        } finally {
+            $temporaryFile->delete();
+        }
     }
 
     /**

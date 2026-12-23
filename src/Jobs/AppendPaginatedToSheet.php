@@ -11,15 +11,17 @@ use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\FromScout;
 use Maatwebsite\Excel\Concerns\WithCustomValueBinder;
+use Maatwebsite\Excel\Files\PartFiles;
 use Maatwebsite\Excel\Files\TemporaryFile;
 use Maatwebsite\Excel\Jobs\Middleware\LocalizeJob;
+use Maatwebsite\Excel\Sheet;
 use Maatwebsite\Excel\Writer;
 use PhpOffice\PhpSpreadsheet\Cell\Cell;
 use PhpOffice\PhpSpreadsheet\Exception;
 
 class AppendPaginatedToSheet implements ShouldQueue
 {
-    use Batchable, Dispatchable, InteractsWithQueue, ProxyFailures, Queueable;
+    use Batchable, Dispatchable, InteractsWithQueue, Queueable, WritesPart;
 
     public function __construct(
         public FromQuery|FromScout $sheetExport,
@@ -54,6 +56,12 @@ class AppendPaginatedToSheet implements ShouldQueue
         }
 
         (new LocalizeJob($this->sheetExport))->handle($this, function () use ($writer): void {
+            if ($this->parts instanceof PartFiles) {
+                $this->putRows(Sheet::mapRows($this->chunk(), $this->sheetExport));
+
+                return;
+            }
+
             $previousValueBinder = Cell::getValueBinder();
             $writer->setDefaultValueBinder();
 

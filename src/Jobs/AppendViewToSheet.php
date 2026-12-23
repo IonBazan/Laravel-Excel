@@ -10,6 +10,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\FromView;
 use Maatwebsite\Excel\Concerns\WithCustomValueBinder;
+use Maatwebsite\Excel\Files\PartFiles;
 use Maatwebsite\Excel\Files\TemporaryFile;
 use Maatwebsite\Excel\Jobs\Middleware\LocalizeJob;
 use Maatwebsite\Excel\Writer;
@@ -18,7 +19,7 @@ use PhpOffice\PhpSpreadsheet\Exception;
 
 class AppendViewToSheet implements ShouldQueue
 {
-    use Batchable, Dispatchable, InteractsWithQueue, Queueable;
+    use Batchable, Dispatchable, InteractsWithQueue, Queueable, WritesPart;
 
     public function __construct(
         public FromView $sheetExport,
@@ -51,6 +52,12 @@ class AppendViewToSheet implements ShouldQueue
         }
 
         (new LocalizeJob($this->sheetExport))->handle($this, function () use ($writer): void {
+            if ($this->parts instanceof PartFiles) {
+                $this->putHtml($this->sheetExport->view()->render());
+
+                return;
+            }
+
             $previousValueBinder = Cell::getValueBinder();
             $writer->setDefaultValueBinder();
 

@@ -9,15 +9,17 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\WithCustomValueBinder;
+use Maatwebsite\Excel\Files\PartFiles;
 use Maatwebsite\Excel\Files\TemporaryFile;
 use Maatwebsite\Excel\Jobs\Middleware\LocalizeJob;
+use Maatwebsite\Excel\Sheet;
 use Maatwebsite\Excel\Writer;
 use PhpOffice\PhpSpreadsheet\Cell\Cell;
 use PhpOffice\PhpSpreadsheet\Exception;
 
 class AppendDataToSheet implements ShouldQueue
 {
-    use Batchable, Dispatchable, InteractsWithQueue, ProxyFailures, Queueable;
+    use Batchable, Dispatchable, InteractsWithQueue, Queueable, WritesPart;
 
     public function __construct(
         public Export $sheetExport,
@@ -54,6 +56,12 @@ class AppendDataToSheet implements ShouldQueue
         }
 
         (new LocalizeJob($this->sheetExport))->handle($this, function () use ($writer): void {
+            if ($this->parts instanceof PartFiles) {
+                $this->putRows(Sheet::mapRows($this->data, $this->sheetExport));
+
+                return;
+            }
+
             $previousValueBinder = Cell::getValueBinder();
             $writer->setDefaultValueBinder();
 

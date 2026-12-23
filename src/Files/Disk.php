@@ -9,6 +9,7 @@ use Illuminate\Contracts\Filesystem\Filesystem as IlluminateFilesystem;
  * @method resource readStream(string $filename)
  * @method bool delete(string $filename)
  * @method bool exists(string $filename)
+ * @method bool deleteDirectory(string $directory)
  */
 class Disk
 {

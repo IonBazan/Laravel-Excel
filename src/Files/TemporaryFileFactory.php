@@ -33,6 +33,17 @@ class TemporaryFileFactory
         );
     }
 
+    public function makeParts(): PartFiles
+    {
+        $directory = $this->generateFilename() . '-parts';
+
+        if ($this->temporaryDisk !== null) {
+            return new PartFiles(config('excel.temporary_files.remote_prefix') . $directory, $this->temporaryDisk);
+        }
+
+        return new PartFiles($this->temporaryPath . DIRECTORY_SEPARATOR . $directory);
+    }
+
     private function makeRemote(?string $fileExtension = null): RemoteTemporaryFile
     {
         $filename = $this->generateFilename($fileExtension);

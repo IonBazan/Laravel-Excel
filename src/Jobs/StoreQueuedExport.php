@@ -8,12 +8,15 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Maatwebsite\Excel\Files\Filesystem;
+use Maatwebsite\Excel\Files\PartFiles;
 use Maatwebsite\Excel\Files\TemporaryFile;
 use RuntimeException;
 
 class StoreQueuedExport implements ShouldQueue
 {
     use Batchable, Dispatchable, InteractsWithQueue, Queueable;
+
+    private ?PartFiles $parts = null;
 
     /**
      * @param  array<string, mixed>|string  $diskOptions
@@ -26,8 +29,18 @@ class StoreQueuedExport implements ShouldQueue
     ) {
     }
 
+    public function withParts(PartFiles $parts): static
+    {
+        $this->parts = $parts;
+
+        return $this;
+    }
+
     public function handle(Filesystem $filesystem): void
     {
+        // The temporary file is complete by now, or the batch was cancelled.
+        $this->parts?->delete();
+
         // Determine if the batch has been cancelled...
         if ($this->batch()?->cancelled()) {
             return;

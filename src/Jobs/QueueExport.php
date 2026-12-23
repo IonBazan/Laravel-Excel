@@ -9,6 +9,8 @@ use Illuminate\Queue\InteractsWithQueue;
 use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 use Maatwebsite\Excel\Exceptions\NoSheetsFoundException;
+use Maatwebsite\Excel\Files\PartFiles;
+use Maatwebsite\Excel\Files\RemoteTemporaryFile;
 use Maatwebsite\Excel\Files\TemporaryFile;
 use Maatwebsite\Excel\Jobs\Middleware\LocalizeJob;
 use Maatwebsite\Excel\Writer;
@@ -19,11 +21,20 @@ class QueueExport implements ShouldQueue
 {
     use Batchable, Dispatchable, ExtendedQueueable, InteractsWithQueue;
 
+    private ?PartFiles $parts = null;
+
     public function __construct(
         public Export $export,
         private readonly TemporaryFile $temporaryFile,
         private readonly string $writerType,
     ) {
+    }
+
+    public function withParts(PartFiles $parts): static
+    {
+        $this->parts = $parts;
+
+        return $this;
     }
 
     /**
@@ -69,6 +80,17 @@ class QueueExport implements ShouldQueue
                     }
                 }
 
+                if ($this->parts instanceof PartFiles) {
+                    $writer->saveToParts($this->export, $this->parts);
+
+                    // Another machine may write the export, so don't leave the empty local copy behind.
+                    if ($this->temporaryFile instanceof RemoteTemporaryFile) {
+                        $this->temporaryFile->deleteLocalCopy();
+                    }
+
+                    return;
+                }
+
                 // Write to temp file with empty sheets.
                 $writer->write($this->export, $this->temporaryFile, $this->writerType);
             } finally {
@@ -79,6 +101,8 @@ class QueueExport implements ShouldQueue
 
     public function failed(Throwable $e): void
     {
+        $this->parts?->delete();
+
         if (method_exists($this->export, 'failed')) {
             $this->export->failed($e);
         }

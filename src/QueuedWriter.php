@@ -11,14 +11,27 @@ use Maatwebsite\Excel\Concerns\ShouldBatch;
 use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 use Maatwebsite\Excel\Contracts\QueuedSheetSourceHandler;
+use Maatwebsite\Excel\Files\PartFiles;
 use Maatwebsite\Excel\Files\TemporaryFile;
 use Maatwebsite\Excel\Files\TemporaryFileFactory;
+use Maatwebsite\Excel\Jobs\AppendDataToSheet;
+use Maatwebsite\Excel\Jobs\AppendPaginatedToSheet;
+use Maatwebsite\Excel\Jobs\AppendQueryToSheet;
+use Maatwebsite\Excel\Jobs\AppendViewToSheet;
 use Maatwebsite\Excel\Jobs\CloseSheet;
 use Maatwebsite\Excel\Jobs\QueueExport;
 use Maatwebsite\Excel\Jobs\StoreQueuedExport;
+use Maatwebsite\Excel\Jobs\WriteQueuedExport;
 
 class QueuedWriter
 {
+    private const array PART_JOBS = [
+        AppendDataToSheet::class,
+        AppendPaginatedToSheet::class,
+        AppendQueryToSheet::class,
+        AppendViewToSheet::class,
+    ];
+
     protected int $chunkSize;
 
     public function __construct(
@@ -37,16 +50,22 @@ class QueuedWriter
         $extension     = pathinfo($filePath, PATHINFO_EXTENSION);
         $temporaryFile = $this->temporaryFileFactory->make($extension);
 
-        $jobs = $this->buildExportJobs($export, $temporaryFile, $writerType);
-
+        $sheetExports   = $export instanceof WithMultipleSheets ? array_values($export->sheets()) : [$export];
+        $jobsPerSheet   = $this->buildSheetJobs($export, $sheetExports, $temporaryFile, $writerType);
         $queueExportJob = new QueueExport($export, $temporaryFile, $writerType);
+        $storeJob       = new StoreQueuedExport($temporaryFile, $filePath, $disk, $diskOptions);
 
-        $jobs->push(new StoreQueuedExport(
-            $temporaryFile,
-            $filePath,
-            $disk,
-            $diskOptions
-        ));
+        if ($this->canUseParts($sheetExports, $jobsPerSheet)) {
+            $parts = $this->temporaryFileFactory->makeParts();
+            $jobs  = $this->buildPartJobs($export, $sheetExports, $jobsPerSheet, $temporaryFile, $writerType, $parts);
+
+            $queueExportJob->withParts($parts);
+            $storeJob->withParts($parts);
+        } else {
+            $jobs = $this->buildReopeningJobs($export, $sheetExports, $jobsPerSheet, $temporaryFile, $writerType);
+        }
+
+        $jobs->push($storeJob);
 
         // Check if the export class is batchable
         if ($export instanceof ShouldBatch) {
@@ -62,18 +81,16 @@ class QueuedWriter
     }
 
     /**
-     * @return Collection<int, object>
+     * @param  list<Export>  $sheetExports
+     * @return list<list<object>>
      */
-    private function buildExportJobs(Export $export, TemporaryFile $temporaryFile, string $writerType): Collection
+    private function buildSheetJobs(Export $export, array $sheetExports, TemporaryFile $temporaryFile, string $writerType): array
     {
-        $sheetExports = [$export];
-        if ($export instanceof WithMultipleSheets) {
-            $sheetExports = array_values($export->sheets());
-        }
+        $jobsPerSheet = [];
 
-        $jobs = new Collection;
         foreach ($sheetExports as $sheetIndex => $sheetExport) {
             $handler = $this->handlerRegistry->findQueuedHandler($sheetExport);
+            $jobs    = [];
 
             if ($handler instanceof QueuedSheetSourceHandler) {
                 foreach ($handler->buildJobs(
@@ -84,10 +101,77 @@ class QueuedWriter
                     $export,
                     $this->getChunkSize($sheetExport),
                 ) as $job) {
-                    $jobs->push($job);
+                    $jobs[] = $job;
                 }
             }
 
+            $jobsPerSheet[] = $jobs;
+        }
+
+        return $jobsPerSheet;
+    }
+
+    /**
+     * A custom handler can return jobs that reopen the temporary file and expect the
+     * rows of earlier jobs in it. The parts only work when all jobs are our own.
+     *
+     * @param  list<Export>  $sheetExports
+     * @param  list<list<object>>  $jobsPerSheet
+     */
+    private function canUseParts(array $sheetExports, array $jobsPerSheet): bool
+    {
+        foreach ($jobsPerSheet as $sheetIndex => $jobs) {
+            foreach ($jobs as $job) {
+                if (!in_array($job::class, self::PART_JOBS, true)
+                    || $job->sheetExport !== $sheetExports[$sheetIndex]
+                    || $job->sheetIndex !== $sheetIndex) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Every append job writes its rows to a part, and one job builds the workbook.
+     *
+     * @param  list<Export>  $sheetExports
+     * @param  list<list<object>>  $jobsPerSheet
+     * @return Collection<int, object>
+     */
+    private function buildPartJobs(Export $export, array $sheetExports, array $jobsPerSheet, TemporaryFile $temporaryFile, string $writerType, PartFiles $parts): Collection
+    {
+        $jobs   = new Collection;
+        $sheets = [];
+
+        foreach ($sheetExports as $sheetIndex => $sheetExport) {
+            $sheetParts = [];
+
+            foreach ($jobsPerSheet[$sheetIndex] as $job) {
+                $sheetParts[] = $jobs->count();
+                $jobs->push($job->toPart($parts, $jobs->count()));
+            }
+
+            $sheets[] = ['export' => $sheetExport, 'parts' => $sheetParts];
+        }
+
+        return $jobs->push(new WriteQueuedExport($export, $temporaryFile, $writerType, $parts, $sheets));
+    }
+
+    /**
+     * Every job reopens the workbook and saves it again.
+     *
+     * @param  list<Export>  $sheetExports
+     * @param  list<list<object>>  $jobsPerSheet
+     * @return Collection<int, object>
+     */
+    private function buildReopeningJobs(Export $export, array $sheetExports, array $jobsPerSheet, TemporaryFile $temporaryFile, string $writerType): Collection
+    {
+        $jobs = new Collection;
+
+        foreach ($sheetExports as $sheetIndex => $sheetExport) {
+            $jobs->push(...$jobsPerSheet[$sheetIndex]);
             $jobs->push(new CloseSheet($sheetExport, $temporaryFile, $writerType, $sheetIndex, $export));
         }
 

@@ -13,7 +13,7 @@ class QueuedExportWithSheets implements Export, WithMultipleSheets
     use Exportable;
 
     /**
-     * @param  array<array-key, SheetWith100Rows>  $sheets
+     * @param  array<array-key, Export>  $sheets
      */
     public function __construct(
         private readonly array $sheets,
@@ -21,7 +21,7 @@ class QueuedExportWithSheets implements Export, WithMultipleSheets
     }
 
     /**
-     * @return array<array-key, SheetWith100Rows>
+     * @return array<array-key, Export>
      */
     public function sheets(): array
     {

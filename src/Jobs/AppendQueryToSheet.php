@@ -7,21 +7,24 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\Export;
 use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\WithCustomValueBinder;
 use Maatwebsite\Excel\Concerns\WithEvents;
 use Maatwebsite\Excel\Events\AfterChunk;
+use Maatwebsite\Excel\Files\PartFiles;
 use Maatwebsite\Excel\Files\TemporaryFile;
 use Maatwebsite\Excel\HasEventBus;
 use Maatwebsite\Excel\Jobs\Middleware\LocalizeJob;
+use Maatwebsite\Excel\Sheet;
 use Maatwebsite\Excel\Writer;
 use PhpOffice\PhpSpreadsheet\Cell\Cell;
 use PhpOffice\PhpSpreadsheet\Exception;
 
 class AppendQueryToSheet implements ShouldQueue
 {
-    use Batchable, Dispatchable, HasEventBus, InteractsWithQueue, ProxyFailures, Queueable;
+    use Batchable, Dispatchable, HasEventBus, InteractsWithQueue, Queueable, WritesPart;
 
     public function __construct(
         public FromQuery $sheetExport,
@@ -56,6 +59,12 @@ class AppendQueryToSheet implements ShouldQueue
         }
 
         (new LocalizeJob($this->sheetExport))->handle($this, function () use ($writer): void {
+            if ($this->parts instanceof PartFiles) {
+                $this->putRows(Sheet::mapRows($this->chunk(), $this->sheetExport), $this->chunkOffset());
+
+                return;
+            }
+
             $previousValueBinder = Cell::getValueBinder();
             $writer->setDefaultValueBinder();
 
@@ -74,11 +83,9 @@ class AppendQueryToSheet implements ShouldQueue
 
                 $sheet = $writer->getSheetByIndex($this->sheetIndex);
 
-                $query = $this->sheetExport->query()->forPage($this->page, $this->chunkSize);
+                $sheet->appendRows($this->chunk(), $this->sheetExport, $this->page > 1);
 
-                $sheet->appendRows($query->get(), $this->sheetExport, $this->page > 1);
-
-                $this->raise(new AfterChunk($sheet, $this->sheetExport, ($this->page - 1) * $this->chunkSize));
+                $this->raise(new AfterChunk($sheet, $this->sheetExport, $this->chunkOffset()));
 
                 $writer->write($this->export ?? $this->sheetExport, $this->temporaryFile, $this->writerType);
 
@@ -87,5 +94,18 @@ class AppendQueryToSheet implements ShouldQueue
                 Cell::setValueBinder($previousValueBinder);
             }
         });
+    }
+
+    /**
+     * @return Collection<int, mixed>
+     */
+    private function chunk(): Collection
+    {
+        return $this->sheetExport->query()->forPage($this->page, $this->chunkSize)->get();
+    }
+
+    private function chunkOffset(): int
+    {
+        return ($this->page - 1) * $this->chunkSize;
     }
 }
