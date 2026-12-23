@@ -532,8 +532,16 @@ class Sheet
      */
     public function fromView(FromView $sheetExport, ?int $sheetIndex = null): void
     {
+        $this->fromHtml($sheetExport->view()->render(), $sheetIndex);
+    }
+
+    /**
+     * @throws \PhpOffice\PhpSpreadsheet\Reader\Exception
+     */
+    public function fromHtml(string $html, ?int $sheetIndex = null): void
+    {
         $temporaryFile = $this->temporaryFileFactory->makeLocal(null, 'html');
-        $temporaryFile->put($sheetExport->view()->render());
+        $temporaryFile->put($html);
 
         $spreadsheet = $this->worksheet->getParent();
 
@@ -703,6 +711,46 @@ class Sheet
      */
     public function appendRows(iterable $rows, Export $sheetExport, bool $afterOtherRows = false): void
     {
+        $this->appendMappedRows(static::mapRows($rows, $sheetExport), $sheetExport, $afterOtherRows);
+    }
+
+    /**
+     * Prepare and map the rows, without writing them to a sheet. With columns the
+     * rows stay as they are, because each column takes its own value from the row.
+     *
+     * @param  iterable<array-key, mixed>  $rows
+     * @return iterable<array-key, mixed>
+     */
+    public static function mapRows(iterable $rows, Export $sheetExport): iterable
+    {
+        if (method_exists($sheetExport, 'prepareRows')) {
+            $rows = $sheetExport->prepareRows($rows);
+        }
+
+        if ($sheetExport instanceof WithColumns) {
+            return $rows;
+        }
+
+        $rows = $rows instanceof LazyCollection ? $rows : new Collection($rows);
+
+        return $rows->flatMap(function ($row) use ($sheetExport): array {
+            if ($sheetExport instanceof WithMapping) {
+                $row = $sheetExport->map($row);
+            }
+
+            return ArrayHelper::ensureMultipleRows(
+                static::mapArraybleRow($row)
+            );
+        });
+    }
+
+    /**
+     * Write rows that mapRows() returned.
+     *
+     * @param  iterable<array-key, mixed>  $rows
+     */
+    public function appendMappedRows(iterable $rows, Export $sheetExport, bool $afterOtherRows = false): void
+    {
         $startCell = $sheetExport instanceof WithCustomStartCell ? $sheetExport->startCell() : 'A1';
 
         // The append jobs build their own Sheet without going through open(), so they
@@ -720,10 +768,6 @@ class Sheet
             : null;
 
         try {
-            if (method_exists($sheetExport, 'prepareRows')) {
-                $rows = $sheetExport->prepareRows($rows);
-            }
-
             if ($sheetExport instanceof WithColumns) {
                 $this->appendRowsWithColumns($rows, $this->columnsFor($sheetExport), $sheetExport);
 
@@ -732,19 +776,11 @@ class Sheet
 
             $rows = $rows instanceof LazyCollection ? $rows : new Collection($rows);
 
-            $rows->flatMap(function ($row) use ($sheetExport): array {
-                if ($sheetExport instanceof WithMapping) {
-                    $row = $sheetExport->map($row);
-                }
-
+            $rows->chunk(1000)->each(function ($rows) use ($sheetExport, $startCell): void {
                 if ($sheetExport instanceof WithCustomValueBinder) {
                     SpreadsheetCell::setValueBinder($sheetExport);
                 }
 
-                return ArrayHelper::ensureMultipleRows(
-                    static::mapArraybleRow($row)
-                );
-            })->chunk(1000)->each(function ($rows) use ($sheetExport, $startCell): void {
                 $this->append(
                     $rows->toArray(),
                     $startCell,
