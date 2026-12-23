@@ -20,6 +20,7 @@ See [UPGRADE-4.x.md](UPGRADE-4.x.md) for the full upgrade guide.
 - Requires PHP 8.3+ and Laravel 12+ (#4361)
 - Upgraded `phpoffice/phpspreadsheet` from `^1.30` to `^5.3` (#4302, #4333)
 - Native parameter and return types across the entire code base; static analysis at PHPStan level 6 (#4371 and others)
+- `WithChunkReading` splits an XLSX file into its chunks when the import starts, instead of parsing the whole file for every chunk. The time to import a file now grows with its number of rows, not with the number of chunks. The chunks are added to the temporary file, which becomes about twice as large
 
 ### Security
 
