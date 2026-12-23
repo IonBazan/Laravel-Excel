@@ -4,6 +4,7 @@ namespace Maatwebsite\Excel\Files;
 
 use Illuminate\Support\Arr;
 use Override;
+use RuntimeException;
 
 class RemoteTemporaryFile extends TemporaryFile
 {
@@ -81,10 +82,14 @@ class RemoteTemporaryFile extends TemporaryFile
      */
     public function updateRemote(): void
     {
-        $this->disk()->copy(
+        $copied = $this->disk()->copy(
             $this->localTemporaryFile,
             $this->filename
         );
+
+        if (!$copied) {
+            throw new RuntimeException(sprintf('Unable to write the temporary file [%s] to disk [%s].', $this->filename, $this->disk));
+        }
     }
 
     /**

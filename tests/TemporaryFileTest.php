@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatwebsite\Excel\Tests;
 
 use Illuminate\Support\Facades\File;
+use Maatwebsite\Excel\Files\RemoteTemporaryFile;
 use Maatwebsite\Excel\Files\TemporaryFileFactory;
 use Maatwebsite\Excel\Tests\Helpers\FileHelper;
 use RuntimeException;
@@ -103,6 +104,27 @@ final class TemporaryFileTest extends TestCase
             $this->assertSame(sprintf('Directory "%s" was not created', $path), $e->getMessage());
         } finally {
             File::delete($path);
+        }
+    }
+
+    public function test_fails_when_the_remote_file_cannot_be_written(): void
+    {
+        // The disk does not throw on write errors, so writing
+        // over this directory makes the write return false.
+        $path = FileHelper::absolutePath('unwritable-temporary-file.xlsx', 'test');
+        File::ensureDirectoryExists($path);
+
+        $localFile  = app(TemporaryFileFactory::class)->makeLocal(null, 'xlsx');
+        $remoteFile = new RemoteTemporaryFile('test', 'unwritable-temporary-file.xlsx', $localFile);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Unable to write the temporary file [unwritable-temporary-file.xlsx] to disk [test].');
+
+        try {
+            $remoteFile->updateRemote();
+        } finally {
+            $localFile->delete();
+            File::deleteDirectory($path);
         }
     }
 }
