@@ -99,6 +99,24 @@ import implements `ShouldBatch`, methods such as `Excel::store()`, `Excel::queue
 `Importable::queue()` return an `Illuminate\Bus\PendingBatch` instead of a `PendingDispatch` — update any code that
 type-hints these return values.
 
+## Queued exports
+
+The append jobs of a queued export now store their rows in part files on the temporary disk. One `WriteQueuedExport` job
+builds and saves the workbook from them, instead of every job reopening and saving it again. As a result:
+
+- `AfterChunk` still gets the sheet with all rows up to and including its chunk, but fires in `WriteQueuedExport` after all
+  chunks were queried and mapped. Don't use it to track the progress of the append jobs.
+- `BeforeWriting` fires once, with the complete workbook. Listeners in the export class used to get a workbook with only
+  the headings.
+- `WithColumns` attribute callbacks run in `WriteQueuedExport`, so eager load the relations they use.
+- `failed()` is called on the export and on each of its sheets when `WriteQueuedExport` fails.
+- The part files are deleted when a job fails for good, so start the export again instead of retrying the failed job. This
+  doesn't apply to `StoreQueuedExport`, which can still be retried.
+- `WriteQueuedExport` takes about as long as the same export without a queue. Set the timeout of your workers accordingly.
+
+Handlers registered with `Excel::registerSourceHandler()` that return their own job classes keep working as before: every
+job of such an export reopens the workbook.
+
 ## Queue attributes
 
 Imports can specify their queue and connection with Laravel's native `#[Queue]` and `#[Connection]` attributes

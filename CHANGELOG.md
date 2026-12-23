@@ -20,6 +20,7 @@ See [UPGRADE-4.x.md](UPGRADE-4.x.md) for the full upgrade guide.
 - Requires PHP 8.3+ and Laravel 12+ (#4361)
 - Upgraded `phpoffice/phpspreadsheet` from `^1.30` to `^5.3` (#4302, #4333)
 - Native parameter and return types across the entire code base; static analysis at PHPStan level 6 (#4371 and others)
+- Queued exports save the workbook once instead of after every chunk, so the total time no longer grows quadratically with the number of chunks. `AfterChunk` and `BeforeWriting` fire at a different moment, see the upgrade guide
 
 ### Security
 
@@ -34,6 +35,8 @@ See [UPGRADE-4.x.md](UPGRADE-4.x.md) for the full upgrade guide.
 ### Fixed
 
 - Row validation now points the columns of `required_with`, `required_if_accepted`, `required_if_declined` and `required_unless` to the row being validated, like `required_if` and `required_without` (#4457). These rules were ignored before, so imports that use them may now report validation errors.
+- Queued exports keep the charts of every sheet, and queued CSV exports keep text such as `1.10`, their output encoding and the first of multiple sheets
+- Writing the temporary file of a queued export to a remote disk now throws when the disk reports a failure
 - `SkipsEmptyRows` no longer skips rows whose cells only contain `0`, `'0'` or `false`. Only `null` and `''` count as empty cells.
 
 ## [3.1.47] - 2023-02-16
