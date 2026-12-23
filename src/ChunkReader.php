@@ -26,6 +26,8 @@ use Maatwebsite\Excel\Imports\HeadingRowExtractor;
 use Maatwebsite\Excel\Jobs\AfterImportJob;
 use Maatwebsite\Excel\Jobs\QueueImport;
 use Maatwebsite\Excel\Jobs\ReadChunk;
+use Maatwebsite\Excel\Readers\ChunkedXlsx;
+use Maatwebsite\Excel\Readers\XlsxSplitter;
 use Throwable;
 
 class ChunkReader
@@ -56,7 +58,8 @@ class ChunkReader
             $import->getConsoleOutput()->progressStart(array_sum($totalRows));
         }
 
-        $jobs = new Collection;
+        $jobs   = new Collection;
+        $sheets = [];
         foreach ($worksheets as $name => $sheetImport) {
             if (!array_key_exists($name, $totalRows)) {
                 if ($import instanceof SkipsUnknownSheets) {
@@ -77,9 +80,9 @@ class ChunkReader
             }
 
             $startRow = HeadingRowExtractor::determineStartRow($sheetImport);
-            $endRow   = EndRowFinder::find($sheetImport, $startRow, $totalRows[$name]);
+            $endRow   = EndRowFinder::find($sheetImport, $startRow, $totalRows[$name]) ?? $totalRows[$name];
 
-            for ($currentRow = $startRow; $currentRow <= ($endRow ?? $totalRows[$name]); $currentRow += $chunkSize) {
+            for ($currentRow = $startRow; $currentRow <= $endRow; $currentRow += $chunkSize) {
                 $jobs->push(new ReadChunk(
                     $import,
                     $reader->getPhpSpreadsheetReader(),
@@ -89,7 +92,19 @@ class ChunkReader
                     $currentRow,
                     $chunkSize
                 ));
+
+                $sheets[$name] = [
+                    'headingRow' => HeadingRowExtractor::headingRow($sheetImport),
+                    'startRow'   => $startRow,
+                    'endRow'     => $currentRow + $chunkSize - 1,
+                ];
             }
+        }
+
+        // Splitting the file takes about as long as skipping through all of its rows twice.
+        $spreadsheetReader = $reader->getPhpSpreadsheetReader();
+        if ($spreadsheetReader instanceof ChunkedXlsx && $jobs->count() > 2) {
+            $this->container->make(XlsxSplitter::class)->split($spreadsheetReader, $temporaryFile, $sheets, $chunkSize);
         }
 
         $afterImportJob = new AfterImportJob($import, $reader);

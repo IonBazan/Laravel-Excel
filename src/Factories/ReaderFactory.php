@@ -5,6 +5,7 @@ namespace Maatwebsite\Excel\Factories;
 use Maatwebsite\Excel\Columns\ColumnCollection;
 use Maatwebsite\Excel\Concerns\Import;
 use Maatwebsite\Excel\Concerns\MapsCsvSettings;
+use Maatwebsite\Excel\Concerns\WithChunkReading;
 use Maatwebsite\Excel\Concerns\WithCustomCsvSettings;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
 use Maatwebsite\Excel\Concerns\WithLimit;
@@ -13,10 +14,12 @@ use Maatwebsite\Excel\Exceptions\NoTypeDetectedException;
 use Maatwebsite\Excel\Files\TemporaryFile;
 use Maatwebsite\Excel\Filters\LimitFilter;
 use Maatwebsite\Excel\Imports\HeadingRowExtractor;
+use Maatwebsite\Excel\Readers\ChunkedXlsx;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Reader\Csv;
 use PhpOffice\PhpSpreadsheet\Reader\Exception;
 use PhpOffice\PhpSpreadsheet\Reader\IReader;
+use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
 
 class ReaderFactory
 {
@@ -31,6 +34,11 @@ class ReaderFactory
         $reader = IOFactory::createReader(
             $readerType ?: self::identify($file)
         );
+
+        // A reader that was registered to replace the default one is left alone.
+        if ($import instanceof WithChunkReading && $reader::class === Xlsx::class) {
+            $reader = new ChunkedXlsx;
+        }
 
         // Columns such as RichText, Image and Hyperlink read information that
         // PhpSpreadsheet only loads outside of read-only mode, so an import that

@@ -23,6 +23,7 @@ use Maatwebsite\Excel\Filters\ChunkReadFilter;
 use Maatwebsite\Excel\HasEventBus;
 use Maatwebsite\Excel\Helpers\QueueResolver;
 use Maatwebsite\Excel\Imports\HeadingRowExtractor;
+use Maatwebsite\Excel\Readers\ChunkedXlsx;
 use Maatwebsite\Excel\Sheet;
 use Maatwebsite\Excel\Transactions\TransactionHandler;
 use PhpOffice\PhpSpreadsheet\Cell\Cell;
@@ -154,9 +155,10 @@ class ReadChunk implements ShouldQueue
             // any per-import decision once the job runs in another process.
             $this->reader->setReadFilter($filter);
 
-            $spreadsheet = $this->reader->load(
-                $this->temporaryFile->sync()->getLocalPath()
-            );
+            $path        = $this->temporaryFile->sync()->getLocalPath();
+            $spreadsheet = $this->reader instanceof ChunkedXlsx
+                ? $this->reader->loadChunk($path, $this->sheetName, $this->startRow)
+                : $this->reader->load($path);
 
             $sheet = Sheet::byName(
                 $spreadsheet,
